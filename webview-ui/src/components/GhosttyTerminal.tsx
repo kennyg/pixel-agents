@@ -13,6 +13,11 @@ interface GhosttyTerminalProps {
   isActive: boolean;
 }
 
+const TERMINAL_FONT_FAMILY = "'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace";
+
+// Cache the WASM init promise so it's only triggered once across all instances
+const initPromise = init();
+
 // Catppuccin Mocha theme — matches app background (#1e1e2e)
 const THEME = {
   background: '#1e1e2e',
@@ -53,13 +58,12 @@ export function GhosttyTerminal({ agentId, isActive }: GhosttyTerminalProps) {
     const container = containerRef.current;
 
     const setup = async () => {
-      // Initialize ghostty-web WASM module (idempotent after first call)
-      await init();
+      await initPromise;
       if (disposed) return;
 
       const term = new Terminal({
         theme: THEME,
-        fontFamily: "'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+        fontFamily: TERMINAL_FONT_FAMILY,
         fontSize: 13,
         cursorBlink: true,
         scrollback: 10000,
@@ -124,7 +128,7 @@ export function GhosttyTerminal({ agentId, isActive }: GhosttyTerminalProps) {
       };
     };
 
-    setup();
+    setup().catch(console.error);
 
     return () => {
       disposed = true;
@@ -152,7 +156,7 @@ export function GhosttyTerminal({ agentId, isActive }: GhosttyTerminalProps) {
         width: '100%',
         height: '100%',
         outline: 'none',
-        fontFamily: "'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+        fontFamily: TERMINAL_FONT_FAMILY,
       }}
     />
   );
