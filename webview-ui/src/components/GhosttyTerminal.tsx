@@ -1,12 +1,9 @@
 /**
- * Terminal component backed by xterm.js.
+ * Terminal component backed by ghostty-web (Ghostty's VT100 parser compiled to WASM).
  * Handles ANSI escape codes, colors, cursor, scrollback, and selection.
  * Communicates with the host via ptyInput/ptyOutput/ptyResize messages.
  */
-import '@xterm/xterm/css/xterm.css';
-
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import { FitAddon, init, Terminal } from 'ghostty-web';
 import { useEffect, useRef } from 'react';
 
 import { getBridge } from '../platformBridge.js';
@@ -46,77 +43,92 @@ export function GhosttyTerminal({ agentId, isActive }: GhosttyTerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
 
   // Create terminal once on mount
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const term = new Terminal({
-      theme: THEME,
-      fontFamily: "'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
-      fontSize: 13,
-      lineHeight: 1.2,
-      cursorBlink: true,
-      allowProposedApi: true,
-      scrollback: 10000,
-    });
+    let disposed = false;
+    const container = containerRef.current;
 
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.open(containerRef.current);
+    const setup = async () => {
+      // Initialize ghostty-web WASM module (idempotent after first call)
+      await init();
+      if (disposed) return;
 
-    termRef.current = term;
-    fitAddonRef.current = fitAddon;
+      const term = new Terminal({
+        theme: THEME,
+        fontFamily: "'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+        fontSize: 13,
+        cursorBlink: true,
+        scrollback: 10000,
+      });
 
-    // Initial fit (deferred to let the container lay out)
-    requestAnimationFrame(() => {
-      try {
-        fitAddon.fit();
-      } catch {
-        // Container may not be visible yet
-      }
-    });
+      const fitAddon = new FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(container);
 
-    // Send keystrokes to host
-    const bridge = getBridge();
-    const onDataDisposable = term.onData((data) => {
-      bridge.postMessage({ type: 'ptyInput', agentId, data });
-    });
+      termRef.current = term;
+      fitAddonRef.current = fitAddon;
 
-    // Receive PTY output from host
-    const unsubscribe = bridge.onMessage((msg: unknown) => {
-      const typed = msg as Record<string, unknown>;
-      if (typed.type === 'ptyOutput' && typed.agentId === agentId) {
-        term.write(typed.data as string);
-      }
-    });
-
-    // Auto-resize with ResizeObserver
-    const observer = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-        const dims = fitAddon.proposeDimensions();
-        if (dims) {
-          bridge.postMessage({
-            type: 'ptyResize',
-            agentId,
-            cols: dims.cols,
-            rows: dims.rows,
-          });
+      // Initial fit (deferred to let the container lay out)
+      requestAnimationFrame(() => {
+        try {
+          fitAddon.fit();
+        } catch {
+          // Container may not be visible yet
         }
-      } catch {
-        // Ignore errors when container is hidden
-      }
-    });
-    observer.observe(containerRef.current);
+      });
+
+      // Send keystrokes to host
+      const bridge = getBridge();
+      const onDataDisposable = term.onData((data) => {
+        bridge.postMessage({ type: 'ptyInput', agentId, data });
+      });
+
+      // Receive PTY output from host
+      const unsubscribe = bridge.onMessage((msg: unknown) => {
+        const typed = msg as Record<string, unknown>;
+        if (typed.type === 'ptyOutput' && typed.agentId === agentId) {
+          term.write(typed.data as string);
+        }
+      });
+
+      // Auto-resize with ResizeObserver
+      const observer = new ResizeObserver(() => {
+        try {
+          fitAddon.fit();
+          const dims = fitAddon.proposeDimensions();
+          if (dims) {
+            bridge.postMessage({
+              type: 'ptyResize',
+              agentId,
+              cols: dims.cols,
+              rows: dims.rows,
+            });
+          }
+        } catch {
+          // Ignore errors when container is hidden
+        }
+      });
+      observer.observe(container);
+
+      cleanupRef.current = () => {
+        observer.disconnect();
+        onDataDisposable.dispose();
+        unsubscribe();
+        term.dispose();
+        termRef.current = null;
+        fitAddonRef.current = null;
+      };
+    };
+
+    setup();
 
     return () => {
-      observer.disconnect();
-      onDataDisposable.dispose();
-      unsubscribe();
-      term.dispose();
-      termRef.current = null;
-      fitAddonRef.current = null;
+      disposed = true;
+      cleanupRef.current?.();
     };
   }, [agentId]);
 
