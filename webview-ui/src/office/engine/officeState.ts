@@ -256,6 +256,11 @@ export class OfficeState {
       ch.tileRow = spawn.row;
     }
 
+    // Start idle so agents wander immediately; tool events will set isActive=true
+    ch.isActive = false;
+    ch.state = CharacterState.IDLE;
+    ch.seatTimer = 0;
+
     if (folderName) {
       ch.folderName = folderName;
     }

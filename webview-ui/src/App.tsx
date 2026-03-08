@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { DebugView } from './components/DebugView.js';
+import { TerminalPanel } from './components/TerminalPanel.js';
 import { ZoomControls } from './components/ZoomControls.js';
 import { PULSE_ANIMATION_DURATION_SEC } from './constants.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
@@ -15,6 +16,10 @@ import { OfficeState } from './office/engine/officeState.js';
 import { isRotatable } from './office/layout/furnitureCatalog.js';
 import { EditTool } from './office/types.js';
 import { vscode } from './vscodeApi.js';
+
+// Desktop mode: Electrobun bridge is present on window
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const isDesktop = !!(globalThis as any).__pixelAgentsBridge;
 
 // Game state lives outside React — updated imperatively by message handlers
 const officeStateRef = { current: null as OfficeState | null };
@@ -119,6 +124,10 @@ function EditActionBar({
   );
 }
 
+const DEFAULT_SPLIT_PCT = 55;
+const MIN_SPLIT_PCT = 20;
+const MAX_SPLIT_PCT = 80;
+
 function App() {
   const editor = useEditorActions(getOfficeState, editorState);
 
@@ -174,6 +183,36 @@ function App() {
     vscode.postMessage({ type: 'focusAgent', id: focusId });
   }, []);
 
+  // Desktop split-pane state
+  const [splitPct, setSplitPct] = useState(DEFAULT_SPLIT_PCT);
+  const isDraggingRef = useRef(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  const handleDividerMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    isDraggingRef.current = true;
+
+    const onMouseMove = (ev: MouseEvent) => {
+      if (!isDraggingRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitPct(Math.min(MAX_SPLIT_PCT, Math.max(MIN_SPLIT_PCT, pct)));
+    };
+
+    const onMouseUp = () => {
+      isDraggingRef.current = false;
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+  }, []);
+
   const officeState = getOfficeState();
 
   // Force dependency on editorTickForKeyboard to propagate keyboard-triggered re-renders
@@ -207,7 +246,7 @@ function App() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'var(--vscode-foreground)',
+          color: 'var(--pixel-text)',
         }}
       >
         Loading...
@@ -215,7 +254,7 @@ function App() {
     );
   }
 
-  return (
+  const officeContent = (
     <div
       ref={containerRef}
       style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}
@@ -247,16 +286,18 @@ function App() {
 
       <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} />
 
-      {/* Vignette overlay */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background: 'var(--pixel-vignette)',
-          pointerEvents: 'none',
-          zIndex: 40,
-        }}
-      />
+      {/* Vignette overlay — hidden in desktop split mode */}
+      {!isDesktop && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'var(--pixel-vignette)',
+            pointerEvents: 'none',
+            zIndex: 40,
+          }}
+        />
+      )}
 
       <BottomToolbar
         isEditMode={editor.isEditMode}
@@ -342,6 +383,48 @@ function App() {
           onSelectAgent={handleSelectAgent}
         />
       )}
+    </div>
+  );
+
+  // VS Code mode: full-screen office, no terminal panel
+  if (!isDesktop) {
+    return officeContent;
+  }
+
+  // Desktop mode: horizontal split — office (left) + divider + terminal panel (right)
+  return (
+    <div
+      ref={splitContainerRef}
+      style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden' }}
+    >
+      {/* Office pane */}
+      <div style={{ width: `${splitPct}%`, height: '100%', flexShrink: 0, overflow: 'hidden' }}>
+        {officeContent}
+      </div>
+
+      {/* Draggable divider */}
+      <div
+        onMouseDown={handleDividerMouseDown}
+        style={{
+          width: 6,
+          cursor: 'col-resize',
+          background: 'var(--pixel-bg)',
+          borderLeft: '2px solid var(--pixel-border)',
+          borderRight: '2px solid var(--pixel-border)',
+          flexShrink: 0,
+          zIndex: 50,
+        }}
+      />
+
+      {/* Terminal pane */}
+      <div style={{ flex: 1, height: '100%', overflow: 'hidden' }}>
+        <TerminalPanel
+          agents={agents}
+          selectedAgent={selectedAgent}
+          onSelectAgent={handleSelectAgent}
+          onCloseAgent={handleCloseAgent}
+        />
+      </div>
     </div>
   );
 }

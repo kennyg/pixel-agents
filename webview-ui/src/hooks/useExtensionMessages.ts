@@ -9,6 +9,7 @@ import { setCharacterTemplates } from '../office/sprites/spriteData.js';
 import { extractToolName } from '../office/toolUtils.js';
 import type { OfficeLayout, ToolActivity } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
+import { getBridge } from '../platformBridge.js';
 import { vscode } from '../vscodeApi.js';
 
 export interface SubagentCharacter {
@@ -94,8 +95,7 @@ export function useExtensionMessages(
       folderName?: string;
     }> = [];
 
-    const handler = (e: MessageEvent) => {
-      const msg = e.data;
+    const handler = (msg: any) => {
       const os = getOfficeState();
 
       if (msg.type === 'layoutLoaded') {
@@ -387,9 +387,10 @@ export function useExtensionMessages(
         }
       }
     };
-    window.addEventListener('message', handler);
-    vscode.postMessage({ type: 'webviewReady' });
-    return () => window.removeEventListener('message', handler);
+    const bridge = getBridge();
+    const unsubscribe = bridge.onMessage(handler);
+    bridge.notifyReady();
+    return unsubscribe;
   }, [getOfficeState]);
 
   return {

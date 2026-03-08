@@ -1,0 +1,19 @@
+{
+  "name": "pixel-agents-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "electrobun dev",
+    "dev": "electrobun dev",
+    "build": "electrobun build"
+  },
+  "dependencies": {
+    "electrobun": "^1.12.3",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^5.9.3"
+  }
+}
